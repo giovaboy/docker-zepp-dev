@@ -42,16 +42,22 @@ process.on('uncaughtException', (err) => {
 
 const TRANSIENT_CODES = ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ECONNREFUSED', 'EPIPE'];
 
-// Retry a Telegram API call a few times when the failure is a transient network error
-async function withRetry(fn, attempts = 3, delayMs = 1500) {
+// Retry a Telegram API call a few times when the failure is transient: a
+// network error, Telegram busy (5xx, e.g. 504 Gateway Time-out on a photo)
+// or rate limited (429, waiting what it asks)
+async function withRetry(fn, attempts = 4, delayMs = 2000) {
   for (let i = 1; i <= attempts; i++) {
     try {
       return await fn();
     } catch (err) {
-      const transient = TRANSIENT_CODES.includes(err.code) || TRANSIENT_CODES.includes(err.errno);
+      const status = err.response && err.response.error_code;
+      const transient = TRANSIENT_CODES.includes(err.code) || TRANSIENT_CODES.includes(err.errno) ||
+        status === 429 || (status >= 500 && status < 600);
       if (!transient || i === attempts) throw err;
-      console.warn(`⚠️ Telegram call failed (${err.code}), retry ${i}/${attempts - 1}...`);
-      await new Promise((resolve) => setTimeout(resolve, delayMs * i));
+      const retryAfter = status === 429 && err.response.parameters && err.response.parameters.retry_after;
+      const wait = retryAfter ? retryAfter * 1000 : delayMs * i;
+      console.warn(`⚠️ Telegram call failed (${status || err.code}), retry ${i}/${attempts - 1} in ${Math.round(wait / 1000)}s...`);
+      await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
 }
@@ -1042,7 +1048,10 @@ async function continueQuick(ctx, sel) {
     return ctx.reply('⚠️ You already have an active session. Use /abort first.');
   }
   saveQuickState(chatId, { repo: sel.repo, device: sel.device });
-  return quickPreview(ctx, sel.repo, sel.device);
+  // Not awaited: the flow (fetch + zeus preview) lasts minutes, and Telegraf
+  // fails a handler after 90 s ("Promise timed out after 90000 milliseconds")
+  // and holds the other updates (/abort) while it runs
+  quickPreview(ctx, sel.repo, sel.device).catch((err) => console.error('[QUICK] Error:', err.message));
 }
 
 // Usage:

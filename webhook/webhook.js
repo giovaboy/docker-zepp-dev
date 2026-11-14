@@ -158,7 +158,9 @@ async function updateRepository(repoName, branch = "main") {
 
     // 3. Hard reset to origin/branch
     console.log(`[${repoName}] 🔨 Executing git reset --hard origin/${branch}...`);
-    const result = await git.reset(["--hard", `origin/${branch}`]);
+    await git.reset(["--hard", `origin/${branch}`]);
+    // reset() answers with git's text, not a commit: ask for HEAD
+    const commit = (await git.revparse(["HEAD"])).trim();
 
     // 4. Install/update dependencies if package.json exists
     const packageJsonPath = path.join(repoPath, "package.json");
@@ -172,8 +174,8 @@ async function updateRepository(repoName, branch = "main") {
       console.log(`[${repoName}] ℹ️  No package.json found, skipping npm install`);
     }
 
-    console.log(`[${repoName}] ✅ Update completed! Commit:`, result.commit);
-    return { success: true, commit: result.commit };
+    console.log(`[${repoName}] ✅ Update completed! Commit: ${commit.slice(0, 7)}`);
+    return { success: true, commit };
 
   } catch (err) {
     console.error(`[${repoName}] ❌ UPDATE ERROR:`, err);
