@@ -137,6 +137,12 @@ function getRepoPath(repoName) {
   return path.join(WORKSPACE_DIR, repoName);
 }
 
+// Shorten text to at most max characters, marking the cut with an ellipsis
+function truncate(text, max) {
+  const chars = Array.from(String(text));
+  return chars.length <= max ? chars.join('') : chars.slice(0, max - 1).join('') + '…';
+}
+
 // Utility function to update a specific repository
 async function updateRepository(repoName, branch = "main") {
   const repoPath = getRepoPath(repoName);
@@ -161,6 +167,7 @@ async function updateRepository(repoName, branch = "main") {
     await git.reset(["--hard", `origin/${branch}`]);
     // reset() answers with git's text, not a commit: ask for HEAD
     const commit = (await git.revparse(["HEAD"])).trim();
+    const subject = (await git.raw(["log", "-1", "--format=%s"])).trim();
 
     // 4. Install/update dependencies if package.json exists
     const packageJsonPath = path.join(repoPath, "package.json");
@@ -174,8 +181,8 @@ async function updateRepository(repoName, branch = "main") {
       console.log(`[${repoName}] ℹ️  No package.json found, skipping npm install`);
     }
 
-    console.log(`[${repoName}] ✅ Update completed! Commit: ${commit.slice(0, 7)}`);
-    return { success: true, commit };
+    console.log(`[${repoName}] ✅ Update completed! Commit: ${commit.slice(0, 7)} ${truncate(subject, 150)}`);
+    return { success: true, commit, subject };
 
   } catch (err) {
     console.error(`[${repoName}] ❌ UPDATE ERROR:`, err);
@@ -1052,14 +1059,18 @@ app.get("/", (req, res) => {
             .then(function(res) { return res.json(); })
             .then(function(data) {
               if (data.success) {
-                var commitInfo = data.commit
-                  ? '<br><small>Commit: ' + data.commit.substring(0, 7) + '</small>'
-                  : '';
+                updateInfo.innerHTML = '<div class="success-message"></div>';
+                var message = updateInfo.firstChild;
+                message.textContent = '✅ ' + data.message;
 
-                updateInfo.innerHTML =
-                  '<div class="success-message">' +
-                    '✅ ' + data.message + commitInfo +
-                  '</div>';
+                if (data.commit) {
+                  // textContent, not innerHTML: the commit subject is text, never markup
+                  var commitInfo = document.createElement('small');
+                  commitInfo.textContent = 'Commit: ' + data.commit.substring(0, 7) +
+                    (data.subject ? ' ' + data.subject : '');
+                  message.appendChild(document.createElement('br'));
+                  message.appendChild(commitInfo);
+                }
 
                 document.getElementById('status').innerText = '✅ Repository "' + repo + '" updated successfully';
                 document.getElementById('status').className = 'status ready';
@@ -1145,7 +1156,7 @@ app.post("/", bodyParser.raw({ type: "*/*" }), async (req, res) => {
   const result = await updateRepository(repoName, branch);
 
   if (result.success) {
-    res.send(`OK: Updated to ${result.commit}`);
+    res.send(`OK: Updated to ${result.commit.slice(0, 7)} ${truncate(result.subject, 150)}`);
   } else {
     res.status(500).send(`Update error: ${result.error}`);
   }
@@ -1643,7 +1654,8 @@ app.post("/update-repo", bodyParser.json(), async (req, res) => {
       res.status(200).json({
         success: true,
         message: `Repository '${repo}' updated successfully`,
-        commit: result.commit
+        commit: result.commit,
+        subject: result.subject
       });
     } else {
       res.status(500).json({
