@@ -304,16 +304,36 @@ function extractExpiryDate(output) {
 
 // Extract project info from Zeus output
 function extractProjectInfo(output) {
-  // Look for line AFTER expiry: [Device Name] project-version
-  // Format: [Amazfit Balance] zhue-1.0.1
-  // This line comes right after the "This QR code will expire" line
-  const projectMatch = output.match(/This QR code will expire on.*?\n\[([^\]]+)\]\s+(\S+)/s);
+  // The project info comes in the lines right after the "This QR code will expire" line
+  const expiryIndex = output.indexOf('This QR code will expire on');
+  if (expiryIndex === -1) return null;
+  const lines = output.slice(expiryIndex).split('\n').slice(1).map((l) => l.trim());
 
-  if (projectMatch && projectMatch[1] && projectMatch[2]) {
-    return {
-      device: projectMatch[1].trim(),
-      name: projectMatch[2].trim()
-    };
+  // Zeus CLI 1.10+:
+  //   [zhue - 1.0.1]
+  //   Supported device: Amazfit Balance
+  // or, for several targets, "Supported devices:" followed by "- <device>" lines
+  const app = lines[0] && lines[0].match(/^\[(.+) - (\S+)\]$/);
+  if (app) {
+    let device = '';
+    const single = lines[1] && lines[1].match(/^Supported device:\s*(.+)$/);
+    if (single) {
+      device = single[1];
+    } else if (lines[1] === 'Supported devices:') {
+      const devices = [];
+      for (const line of lines.slice(2)) {
+        if (!line.startsWith('- ')) break;
+        devices.push(line.slice(2).trim());
+      }
+      device = devices.join(', ');
+    }
+    return { name: `${app[1]} ${app[2]}`, device };
+  }
+
+  // Older Zeus CLI: [Amazfit Balance] zhue-1.0.1
+  const old = lines[0] && lines[0].match(/^\[([^\]]+)\]\s+(\S+)/);
+  if (old) {
+    return { device: old[1].trim(), name: old[2].trim() };
   }
 
   return null;
