@@ -14,7 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Zeus CLI globally
-RUN npm install -g @zeppos/zeus-cli --no-fund --no-audit
+# The CI passes the exact latest version, so a new Zeus release invalidates this layer's cache
+ARG ZEUS_CLI_VERSION=latest
+RUN npm install -g @zeppos/zeus-cli@${ZEUS_CLI_VERSION} --no-fund --no-audit
 
 # Webhook: install dependencies first so this layer is cached across code changes
 WORKDIR /webhook

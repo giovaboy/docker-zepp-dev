@@ -331,6 +331,15 @@ function escapeMarkdown(text) {
   return String(text).replace(/([_*`\[])/g, '\\$1');
 }
 
+// Telegram rejects photo/document captions longer than 1024 characters
+const CAPTION_MAX_LENGTH = 1024;
+
+// Shorten text to at most max characters, marking the cut with an ellipsis
+function truncate(text, max) {
+  const chars = Array.from(String(text)); // count emoji as one character
+  return chars.length <= max ? chars.join('') : chars.slice(0, max - 1).join('') + '…';
+}
+
 // Start command
 bot.command('start', (ctx) => {
   const userId = ctx.from.id;
@@ -651,7 +660,7 @@ bot.action(/build:repo:(.+)/, async (ctx) => {
         const sizeKB = (stats.size / 1024).toFixed(2);
 
         // Send .zab file
-        await safeSend(
+        const sent = await safeSend(
           ctx,
           'replyWithDocument',
           { source: zabPath, filename: zabFile },
@@ -659,6 +668,12 @@ bot.action(/build:repo:(.+)/, async (ctx) => {
             caption: `✅ Build successful!\n\n📦 ${repo}\n📄 ${zabFile}\n💾 Size: ${sizeKB} KB`
           }
         );
+
+        if (!sent) {
+          // Keep the status message so the user is not left with nothing
+          await safeEdit(ctx, chatId, statusMsg.message_id, undefined, '❌ Could not send the .zab file, see the bot logs');
+          return;
+        }
 
         await ctx.telegram.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
 
@@ -830,12 +845,18 @@ bot.action(/preview:device:(.+)/, async (ctx) => {
       }
 
       // Send QR code image
-      await safeSend(
+      const sent = await safeSend(
         ctx,
         'replyWithPhoto',
         { source: qrImage },
         { caption }
       );
+
+      if (!sent) {
+        // Keep the status message so the user is not left with nothing
+        await safeEdit(ctx, chatId, statusMsg.message_id, undefined, '❌ Could not send the QR code image, see the bot logs');
+        return;
+      }
 
       await ctx.telegram.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
     });
@@ -1004,10 +1025,16 @@ async function quickPreview(ctx, repo, device) {
     const qrImage = renderQRCodeToImage(qrCode, projectInfo, expiryDate);
 
     const seconds = Math.round((Date.now() - startedAt) / 1000);
-    let caption = `✅ Quick preview (${seconds}s)\n\n📦 ${repo}\n⌚ ${device}\n🔄 ${resetRes.output.trim() || 'repo synchronized'}`;
+    // "HEAD is now at <hash> <subject>": commit subjects can be very long
+    const resetInfo = truncate(resetRes.output.trim() || 'repo synchronized', 150);
+    let caption = `✅ Quick preview (${seconds}s)\n\n📦 ${repo}\n⌚ ${device}\n🔄 ${resetInfo}`;
     if (expiryDate) caption += `\n\nExpires: ${expiryDate}`;
 
-    await safeSend(ctx, 'replyWithPhoto', { source: qrImage }, { caption });
+    const sent = await safeSend(ctx, 'replyWithPhoto', { source: qrImage }, { caption: truncate(caption, CAPTION_MAX_LENGTH) });
+    if (!sent) {
+      // Keep the status message so the user is not left with nothing
+      return setStatus('❌ Could not send the QR code image, see the bot logs');
+    }
     if (statusMsg) {
       await ctx.telegram.deleteMessage(chatId, statusMsg.message_id).catch(() => {});
     }
